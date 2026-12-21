@@ -410,4 +410,28 @@ note bottom of ComparisonRow
   Same key and explicit unit required for a delta (BR-19).
   Reason is null for computed values or parameter rows.
 end note
+note right of NodeComparator
+  diff_projects is declared for deferred D6 only.
+  Omitted from core V1.8 implementations and fakes (AGENTS rule 11).
+end note
+
+note right of NodeDetails
+  node is a deep, detached copy of the stored ExperimentNode.
+  Changing it never affects the graph or saved files (AGENTS rule 5, TC-44).
+  The same applies to every node reference in GraphSummary.
+end note
+
+note right of Patch
+  draft_units is valid only when draft_results is given in the same patch
+  (full draft resubmission). A units-only patch is rejected with InvalidInputError.
+end note
+
+note top of NotebookService
+  versions, preview_version and restore_version (and NotebookRepository
+  versions / load_version) are declared for deferred D6 only.
+  Omitted from core V1.8 implementations and fakes (AGENTS rule 11).
+  create_project raises PersistenceError if project_id is already loaded
+  or isolated: isolated IDs stay reserved and damaged files are never
+  written (BR-12, TC-48).
+end note
 @enduml
