@@ -186,6 +186,21 @@ def test_compare_unfinished_missing_nonnumeric_tc47(t0, t1):
     assert recall.cells == [None, None, 0.5, 1.0]
 
 
+def test_br20_suggest_units_empty_prefix_lists_all_candidates(t0, t1):
+    """Verifies BR-20: empty prefix lists all candidate units for the exact metric key."""
+    g = ExperimentGraph("p", "P")
+    n1 = g.create_node("a", {}, "", t0)
+    n1.complete({"F1": 0.6}, t1, units={"F1": "ratio"})
+    n2 = g.create_node("b", {}, "", t0)
+    n2.complete({"F1": 60}, t1, units={"F1": "%"})
+    n3 = g.create_node("c", {}, "", t0)
+    n3.update_content(__import__("src.domain", fromlist=["Patch"]).Patch(draft_results={"F1": 0.5}, draft_units={"F1": "ratio"}), t0)
+
+    assert g.suggest_units("F1", "") == ["%", "ratio"]
+    assert g.suggest_units("F1", "   ") == ["%", "ratio"]
+    assert g.suggest_units("F1", "r") == ["ratio"]
+
+
 def test_changes_tc32(t0, t1):
     """Verifies TC-32/BR-17/D10: parameter diffs track source live, child unchanged."""
     g = ExperimentGraph("p", "P")

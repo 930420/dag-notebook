@@ -28,6 +28,13 @@ class UniqueKeySafeLoader(yaml.SafeLoader):
     """Safe YAML loader that rejects duplicate mapping keys after trimming. Implements BR-02, section 5, TI-02/TI-08."""
 
 
+class _NoAliasSafeDumper(yaml.SafeDumper):
+    """Safe dumper that never emits YAML anchors/aliases. Implements BR-12, section 5."""
+
+    def ignore_aliases(self, data: object) -> bool:
+        return True
+
+
 def _construct_unique_mapping(loader: UniqueKeySafeLoader, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
     """Construct mapping while rejecting duplicate keys. Implements section 5, TI-02/TI-08."""
     mapping: dict[Any, Any] = {}
@@ -301,7 +308,13 @@ class MarkdownNotebookRepository(NotebookRepository):
     @staticmethod
     def _render_frontmatter(data: dict[str, Any], body: str) -> bytes:
         """Render YAML frontmatter plus body. Implements section 5, TI-01."""
-        yaml_text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False)
+        yaml_text = yaml.dump(
+            data,
+            Dumper=_NoAliasSafeDumper,
+            sort_keys=False,
+            allow_unicode=True,
+            default_flow_style=False,
+        )
         return ("---\n" + yaml_text + "---\n" + body).encode("utf-8")
 
     @staticmethod

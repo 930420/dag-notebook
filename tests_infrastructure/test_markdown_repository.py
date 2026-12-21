@@ -345,3 +345,20 @@ def test_ti10_deleted_source_does_not_create_automatic_baseline(tmp_path: Path) 
     assert loaded.get_node("E003").child_ids == ["E002"]
     assert not (root / "alpha" / "history").exists()
     assert not hasattr(repo, "restore_version")
+
+
+def test_saved_yaml_has_no_anchors_or_aliases_for_equal_timestamps(tmp_path: Path) -> None:
+    """Verifies TI-01: YAML output never emits anchors/aliases for shared values."""
+    root = _projects_root(tmp_path)
+    repo = MarkdownNotebookRepository(root)
+    graph = ExperimentGraph("alpha", "Alpha Project", 1, "")
+    node = graph.create_node("Same ts", {"lr": 0.1}, "notes", NOW)
+    node.complete({"score": 1.0}, NOW, {"score": "ratio"})
+    repo.save(graph, "complete", NOW)
+
+    node_path = root / "alpha" / "nodes" / "E001.md"
+    text = node_path.read_text(encoding="utf-8")
+    assert "&id" not in text
+    assert "*id" not in text
+    record, _ = _read_frontmatter(node_path)
+    assert record["updated_at"] == record["executed_at"] == NOW

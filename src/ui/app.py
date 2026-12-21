@@ -227,7 +227,7 @@ class MapEditor:
 class NotebookApp:
     def __init__(self) -> None:
         self.service = NotebookService(
-            MarkdownNotebookRepository(Path("data")),
+            MarkdownNotebookRepository(Path("data") / "projects"),
             GraphSearchEngine(),
             NodeComparator(),
         )
@@ -278,6 +278,7 @@ class NotebookApp:
             self.param_max = ui.input("Max", on_change=lambda e: self._on_search_change()).classes("w-24")
             self.result_key = ui.input("Result key", on_change=lambda e: self._on_result_key_change()).classes("w-36")
             self.result_unit = ui.select([UNIT_UNSET, UNIT_NONE], label="Unit", value=UNIT_UNSET, on_change=lambda e: self._on_search_change()).classes("w-36")
+            self.unit_hint = ui.label("").classes("text-caption text-orange-8 self-center")
             self.result_min = ui.input("Min", on_change=lambda e: self._on_search_change()).classes("w-24")
             self.result_max = ui.input("Max", on_change=lambda e: self._on_search_change()).classes("w-24")
             ui.button("Clear filters", icon="filter_off", on_click=self._clear_filters).props("outline dense")
@@ -746,23 +747,36 @@ class NotebookApp:
         self.param_min.value = ""
         self.param_max.value = ""
         self.result_key.value = ""
+        self._refresh_unit_options("")
         self.result_unit.value = UNIT_UNSET
         self.result_min.value = ""
         self.result_max.value = ""
+        self._update_unit_hint()
 
     def _clear_filters(self) -> None:
         self._clear_filter_values()
         self.matches = []
         self._run_search()
 
-    def _on_result_key_change(self) -> None:
-        key = self.result_key.value.strip()
+    def _refresh_unit_options(self, key: str) -> None:
         options = [UNIT_UNSET, UNIT_NONE]
         if self.project_id is not None and key:
             options.extend(self._suggest_units(key, ""))
-        self.result_unit.options = list(dict.fromkeys(options))
+        options = list(dict.fromkeys(options))
+        self.result_unit.options = options
         if self.result_unit.value not in options:
             self.result_unit.value = UNIT_UNSET
+        self.result_unit.update()
+
+    def _result_unit_pending(self) -> bool:
+        return bool(self.result_key.value.strip()) and self.result_unit.value == UNIT_UNSET
+
+    def _update_unit_hint(self) -> None:
+        self.unit_hint.text = "Select a unit" if self._result_unit_pending() else ""
+
+    def _on_result_key_change(self) -> None:
+        key = self.result_key.value.strip()
+        self._refresh_unit_options(key)
         self._on_search_change()
 
     def _build_query(self) -> SearchQuery:
@@ -778,12 +792,13 @@ class NotebookApp:
         if self.result_key.value.strip():
             key = self.result_key.value.strip()
             unit_value = self.result_unit.value
+            if unit_value == UNIT_UNSET:
+                raise InvalidInputError("select a unit for the result filter")
             result_ranges[key] = (
                 _optional_float(self.result_min.value, "result minimum"),
                 _optional_float(self.result_max.value, "result maximum"),
             )
-            if unit_value is not None and unit_value != UNIT_UNSET:
-                result_units[key] = None if unit_value == UNIT_NONE else str(unit_value)
+            result_units[key] = None if unit_value == UNIT_NONE else str(unit_value)
         return SearchQuery(
             text=self.search_input.value,
             statuses=statuses,
@@ -797,6 +812,15 @@ class NotebookApp:
 
     def _run_search(self, refresh: bool = True) -> bool:
         if self.project_id is None:
+            self._update_unit_hint()
+            return False
+        self._update_unit_hint()
+        if self._result_unit_pending():
+            self.matches = []
+            self.match_label.text = "Matches: 0"
+            if refresh and self.summary is not None:
+                self._render_graph(self.summary)
+                self._render_node_list(self.summary)
             return False
         query, ok = self._call(self._build_query)
         if not ok:
