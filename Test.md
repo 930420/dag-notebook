@@ -53,7 +53,7 @@ Mappings are derived from docstrings beginning with `Verifies TC-xx` or `Verifie
 | TC-36 | Implemented | `tests/test_node.py`<br>`tests/test_node.py` | `test_to_from_record_round_trip`<br>`test_from_record_rejects_invalid_shapes` |
 | TC-37 | Deferred (D6) | — | — |
 | TC-38 | Deferred (D6) | — | — |
-| TC-39 | Implemented | `tests/test_graph.py` | `test_suggest_units` |
+| TC-39 | Implemented | `tests/test_graph.py`<br>`tests/test_search_compare.py` | `test_suggest_units`<br>`test_br20_suggest_units_empty_prefix_lists_all_candidates` |
 | TC-40 | Implemented | `tests/test_search_compare.py` | `test_compare_mixed_units_tc40` |
 | TC-41 | Implemented | `tests/test_search_compare.py` | `test_compare_missing_unit_and_percent_tc41` |
 | TC-42 | Implemented | `tests/test_node.py`<br>`tests/test_node.py`<br>`tests/test_node.py` | `test_complete_stores_units_and_clears_drafts`<br>`test_complete_rejects_invalid_unit_mappings`<br>`test_cannot_supply_draft_units_for_non_numeric_or_missing` |
@@ -63,7 +63,7 @@ Mappings are derived from docstrings beginning with `Verifies TC-xx` or `Verifie
 | TC-46 | Implemented | `tests/test_service.py`<br>`tests/test_test_plan_coverage.py` | `test_link_label_delete_and_timestamps_saved`<br>`test_tc46_full_core_workflow` |
 | TC-47 | Implemented | `tests/test_search_compare.py` | `test_compare_unfinished_missing_nonnumeric_tc47` |
 | TC-48 | Implemented | `tests/test_service.py`<br>`tests/test_service.py` | `test_create_project_reserves_isolated_id_tc48`<br>`test_failed_save_with_isolation_blocks_project` |
-| TI-01 | Implemented | `tests_infrastructure/test_markdown_repository.py` | `test_ti01_round_trip_preserves_records_and_rebuilds_edges` |
+| TI-01 | Implemented | `tests_infrastructure/test_markdown_repository.py` | `test_ti01_round_trip_preserves_records_and_rebuilds_edges`<br>`test_saved_yaml_has_no_anchors_or_aliases_for_equal_timestamps` |
 | TI-02 | Implemented | `tests_infrastructure/test_markdown_repository.py` | `test_ti02_duplicate_yaml_key_is_reported_and_project_isolated` |
 | TI-03 | Implemented | `tests_infrastructure/test_markdown_repository.py` | `test_ti03_filename_id_mismatch_is_reported` |
 | TI-04 | Implemented | `tests_infrastructure/test_markdown_repository.py` | `test_ti04_write_failure_restores_original_files` |
@@ -74,10 +74,16 @@ Mappings are derived from docstrings beginning with `Verifies TC-xx` or `Verifie
 | TI-09 | Implemented | `tests_infrastructure/test_markdown_repository.py` | `test_ti09_failed_rollback_leaves_marker_and_blocks_project` |
 | TI-10 | Implemented | `tests_infrastructure/test_markdown_repository.py` | `test_ti10_deleted_source_does_not_create_automatic_baseline` |
 
+## Issues found by manual UI testing
+
+- Storage path: UI wired repository to `data/` instead of `data/projects/`; fixed to `Path("data") / "projects"` so files save under `data/projects/<project_id>/`.
+- YAML aliases: equal timestamps could be emitted as YAML anchors/aliases (`&id001`/`*id001`); fixed with a `SafeDumper` subclass that disables aliases.
+- Unit dropdown not refreshing: domain `suggest_units` already returned candidates for an empty prefix (BR-20), but the NiceGUI select options were not pushed to the browser; fixed by refreshing options on Result-key change and calling `update()`.
+
 ## Mutation guard check
 
 Disabling "raise CycleDetectedError" in `src/domain/graph.py` made `test_add_link_rejects_cycle_self_duplicate_and_missing` in `tests/test_graph.py` fail with "DID NOT RAISE CycleDetectedError", and restoring it returned all tests to passing.
 
 ## Final test run
 
-`python -m pytest -q`: **75 passed**
+`python -m pytest -q`: **77 passed**
