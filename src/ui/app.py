@@ -1131,32 +1131,43 @@ class NotebookApp:
         with ui.dialog() as dialog, ui.card().classes("w-[1100px] p-4"):
             ui.label("Compare experiments").classes("text-h6")
             baseline = ui.select(options, label="Baseline").classes("w-full")
-            target_container = ui.column().classes("w-full")
-            targets: dict[str, ui.Select] = {}
+            target_select = ui.select({}, label="Targets", multiple=True, clearable=True).classes("w-full")
+            table_container = ui.column().classes("w-full overflow-auto")
 
-            def build_targets() -> None:
-                target_container.clear()
-                targets.clear()
+            def selected_targets() -> list[str]:
+                raw = target_select.value or []
+                ordered: list[str] = []
+                for value in raw:
+                    node_id = str(value)
+                    if node_id == baseline.value or node_id in ordered or node_id not in options:
+                        continue
+                    ordered.append(node_id)
+                return ordered
+
+            def sync_target_options() -> None:
                 choices = {key: value for key, value in options.items() if key != baseline.value}
-                targets["value"] = ui.select(choices, label="Targets", multiple=True, clearable=True, on_change=lambda e: render_table())
-                render_table()
+                current = [value for value in (target_select.value or []) if value in choices]
+                target_select.options = choices
+                target_select.value = current
+                target_select.update()
 
             def render_table() -> None:
                 table_container.clear()
-                values = targets["value"].value or []
+                values = selected_targets()
                 if not baseline.value or not values:
                     with table_container:
                         ui.label("Choose a baseline and at least one target.").classes("text-caption text-grey-7")
                     return
-                table, ok = self._call(self.service.compare, self.project_id, baseline.value, list(values))
+                table, ok = self._call(self.service.compare, self.project_id, baseline.value, values)
                 if not ok:
                     return
                 with table_container:
                     self._render_comparison(table)
 
-            table_container = ui.column().classes("w-full overflow-auto")
-            baseline.on_value_change(lambda e: build_targets())
-            build_targets()
+            baseline.on_value_change(lambda e: (sync_target_options(), render_table()))
+            target_select.on_value_change(lambda e: render_table())
+            sync_target_options()
+            render_table()
             with ui.row().classes("gap-2 justify-end w-full"):
                 ui.button("Close", on_click=dialog.close)
         dialog.open()
