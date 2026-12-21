@@ -1,0 +1,413 @@
+@startuml
+skinparam defaultFontName DejaVu Sans
+skinparam ArrowColor #395B71
+skinparam classBackgroundColor #F3F9FC
+skinparam classBorderColor #386580
+skinparam classHeaderBackgroundColor #D7EDEB
+skinparam noteBackgroundColor #FFF7E6
+skinparam noteBorderColor #BB9552
+skinparam packageBorderColor #7992A5
+skinparam stateBackgroundColor #EDF9F6
+skinparam stateBorderColor #24796D
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+hide empty members
+title Class Diagram: Graph-Based Experimenters' Notebook (design draft 1.8)
+
+' Type aliases (plain Python, not classes):
+'   ParamValue = str | int | float      (bool is rejected, BR-02)
+'   Entries    = dict[str, ParamValue]
+'   Bounds     = tuple[Optional[float], Optional[float]]   (inclusive, BR-10)
+' All datetime values are timezone-aware and passed in by the caller (BR-12).
+
+package "Enumerations" {
+  enum NodeStatus {
+    PLANNED
+    IN_PROGRESS
+    COMPLETED
+    ABANDONED
+  }
+  enum StatusAction {
+    START
+    COMPLETE
+    ABANDON
+    REOPEN
+  }
+  enum WarningReason {
+    TITLE
+    PARAMETERS
+  }
+  enum EdgeKind {
+    SOLID
+    DASHED
+  }
+  enum ChangeKind {
+    ADDED
+    REMOVED
+    CHANGED
+    UNCHANGED
+  }
+}
+
+package "Domain" {
+  class ExperimentNode {
+    +ExperimentNode(node_id: str, title: str, parameters: Entries, notes: str, now: datetime, copied_from_id: Optional[str] = None)
+    +node_id: str
+    +title: str
+    +status: NodeStatus = PLANNED
+    +notes: str = ""
+    +parameters: Entries
+    +results: Entries
+    +draft_results: Entries
+    +result_units: dict[str, str]
+    +draft_units: dict[str, str]
+    +parent_ids: list[str]
+    +child_ids: list[str]
+    +copied_from_id: Optional[str] = None
+    +link_labels: dict[str, str]
+    +created_at: datetime
+    +updated_at: datetime
+    +executed_at: Optional[datetime] = None
+    +update_content(patch: Patch, now: datetime): None
+    +start(now: datetime): None
+    +complete(metrics: Entries, now: datetime, units: Optional[dict[str, str]] = None): None
+    +abandon(now: datetime): None
+    +reopen(now: datetime): None
+    +branch_child(child_id: str, title: str, overrides: Entries, notes: str, now: datetime): ExperimentNode
+    +add_parent(parent_id: str, label: str): None
+    +remove_parent(parent_id: str): None
+    +set_label(parent_id: str, label: str): None
+    +add_child(child_id: str): None
+    +remove_child(child_id: str): None
+    +can_edit_parameters(): bool
+    +is_read_only(): bool
+    +is_main(): bool
+    +edge_kind(parent_id: str): EdgeKind
+    +to_record(): dict[str, object]
+    +{static} from_record(record: dict[str, object]): ExperimentNode
+  }
+
+  class ExperimentGraph {
+    +ExperimentGraph(project_id: str, name: str, next_seq: int = 1, project_notes: str = "")
+    +project_id: str
+    +name: str
+    +project_notes: str = ""
+    +next_seq: int = 1
+    -nodes: dict[str, ExperimentNode]
+    +set_project_notes(text: str): None
+    +create_node(title: str, parameters: Entries, notes: str, now: datetime): ExperimentNode
+    +branch_child(source_id: str, parent_ids: set[str], labels: dict[str, str], title: str, overrides: Entries, notes: str, now: datetime): ExperimentNode
+    +insert_node(node: ExperimentNode): None
+    +get_node(node_id: str): ExperimentNode
+    +all_nodes(): list[ExperimentNode]
+    +edges(): list[EdgeView]
+    +source_of(node_id: str): Optional[ExperimentNode]
+    +add_link(parent_id: str, child_id: str, label: str): None
+    +remove_link(parent_id: str, child_id: str): None
+    +set_link_label(parent_id: str, child_id: str, label: str): None
+    +preview_delete(node_id: str): DeleteImpact
+    +delete_node(node_id: str): None
+    +find_duplicates(node_id: str): list[DuplicateWarning]
+    +suggest_keys(prefix: str): list[str]
+    +suggest_units(metric: str, prefix: str): list[str]
+    +rebuild_links(): list[str]
+    +copy(): ExperimentGraph
+    -would_create_cycle(parent_id: str, child_id: str): bool
+  }
+
+  class SearchQuery {
+    +SearchQuery(text: str = "", statuses: Optional[set[NodeStatus]] = None, parameter_ranges: Optional[dict[str, Bounds]] = None, result_ranges: Optional[dict[str, Bounds]] = None, result_units: Optional[dict[str, Optional[str]]] = None)
+    +text: str
+    +statuses: set[NodeStatus]
+    +parameter_ranges: dict[str, Bounds]
+    +result_ranges: dict[str, Bounds]
+    +result_units: dict[str, Optional[str]]
+    +validate(): None
+  }
+
+  class GraphSearchEngine {
+    +GraphSearchEngine()
+    +search(nodes: list[ExperimentNode], query: SearchQuery): list[str]
+    -matches(node: ExperimentNode, query: SearchQuery): bool
+  }
+
+  class NodeComparator {
+    +NodeComparator()
+    +changes(base: ExperimentNode, node: ExperimentNode): list[ParameterChange]
+    +compare(base: ExperimentNode, targets: list[ExperimentNode]): ComparisonTable
+    +diff_projects(before: ExperimentGraph, after: ExperimentGraph): ProjectDiff
+  }
+
+  interface NotebookRepository <<port>> {
+    +load_all(): LoadReport
+    +save(graph: ExperimentGraph, action: str, now: datetime, restored_from: Optional[int] = None): Optional[Revision]
+    +versions(project_id: str): list[Revision]
+    +load_version(project_id: str, version_id: int): ExperimentGraph
+  }
+
+  class NotebookService {
+    +NotebookService(repository: NotebookRepository, search_engine: GraphSearchEngine, comparator: NodeComparator)
+    -graphs: dict[str, ExperimentGraph]
+    -isolated: dict[str, list[LoadDiagnostic]]
+    -repository: NotebookRepository
+    -search_engine: GraphSearchEngine
+    -comparator: NodeComparator
+    +restore(): LoadReport
+    +create_project(project_id: str, name: str, now: datetime): ExperimentGraph
+    +open_project(project_id: str): ExperimentGraph
+    +get_projects(): list[ExperimentGraph]
+    +set_project_notes(project_id: str, text: str, now: datetime): None
+    +create_node(project_id: str, title: str, parameters: Entries, notes: str, now: datetime): Receipt
+    +branch_node(project_id: str, source_id: str, parent_ids: set[str], labels: dict[str, str], title: str, overrides: Entries, notes: str, now: datetime): Receipt
+    +update_node(project_id: str, node_id: str, patch: Patch, now: datetime): Receipt
+    +change_status(project_id: str, node_id: str, action: StatusAction, metrics: Optional[Entries], now: datetime, units: Optional[dict[str, str]] = None): ExperimentNode
+    +add_link(project_id: str, parent_id: str, child_id: str, label: str, now: datetime): None
+    +remove_link(project_id: str, parent_id: str, child_id: str, now: datetime): None
+    +set_link_label(project_id: str, parent_id: str, child_id: str, label: str, now: datetime): None
+    +preview_delete(project_id: str, node_id: str): DeleteImpact
+    +delete_node(project_id: str, node_id: str, confirmed: bool, now: datetime): None
+    +suggest_keys(project_id: str, prefix: str): list[str]
+    +suggest_units(project_id: str, metric: str, prefix: str): list[str]
+    +search(project_id: str, query: SearchQuery): list[str]
+    +compare(project_id: str, base_id: str, target_ids: list[str]): ComparisonTable
+    +graph_summary(project_id: str): GraphSummary
+    +inspect(project_id: str, node_id: str): NodeDetails
+    +versions(project_id: str): list[Revision]
+    +preview_version(project_id: str, version_id: int): ProjectDiff
+    +restore_version(project_id: str, version_id: int, confirmed: bool, now: datetime): None
+    -commit(project_id: str, candidate: ExperimentGraph, action: str, now: datetime, restored_from: Optional[int] = None): None
+  }
+}
+
+package "Data classes (frozen dataclasses, no behaviour)" {
+  class Patch <<dataclass>> {
+    +title: Optional[str] = None
+    +parameters: Optional[Entries] = None
+    +draft_results: Optional[Entries] = None
+    +draft_units: Optional[dict[str, str]] = None
+    +notes: Optional[str] = None
+    +confirm_clear_draft: bool = False
+  }
+  class DuplicateWarning <<dataclass>> {
+    +reason: WarningReason
+    +matching_ids: list[str]
+  }
+  class Receipt <<dataclass>> {
+    +node_id: str
+    +warnings: list[DuplicateWarning]
+  }
+  class ParameterChange <<dataclass>> {
+    +key: str
+    +kind: ChangeKind
+    +before: Optional[ParamValue]
+    +after: Optional[ParamValue]
+  }
+  class ComparisonRow <<dataclass>> {
+    +section: str
+    +key: str
+    +cells: list[Optional[ParamValue]]
+    +units: list[Optional[str]]
+    +differs: list[bool]
+    +deltas: list[Optional[float]]
+    +delta_units: list[Optional[str]]
+    +reasons: list[Optional[str]]
+  }
+  class ComparisonTable <<dataclass>> {
+    +columns: list[str]
+    +statuses: list[NodeStatus]
+    +rows: list[ComparisonRow]
+  }
+  class DeleteImpact <<dataclass>> {
+    +target_id: str
+    +children: list[str]
+    +promoted: list[str]
+    +new_roots: list[str]
+  }
+  class EdgeView <<dataclass>> {
+    +parent_id: str
+    +child_id: str
+    +kind: EdgeKind
+    +label: str
+  }
+  class NodeCard <<dataclass>> {
+    +node_id: str
+    +title: str
+    +status: NodeStatus
+    +is_main: bool
+    +source_id: Optional[str]
+    +change_count: int
+    +top_changes: list[ParameterChange]
+    +has_notes: bool
+    +summary_parameters: Entries
+    +score_key: Optional[str]
+    +score_value: Optional[float]
+    +score_unit: Optional[str]
+  }
+  class GraphSummary <<dataclass>> {
+    +project_id: str
+    +name: str
+    +cards: list[NodeCard]
+    +edges: list[EdgeView]
+  }
+  class NodeDetails <<dataclass>> {
+    +node: ExperimentNode
+    +source_id: Optional[str]
+    +changes: list[ParameterChange]
+    +result_table: Optional[ComparisonTable]
+  }
+  class LoadDiagnostic <<dataclass>> {
+    +project_id: str
+    +file: str
+    +cause: str
+  }
+  class LoadReport <<dataclass>> {
+    +graphs: list[ExperimentGraph]
+    +diagnostics: list[LoadDiagnostic]
+  }
+  class Revision <<dataclass>> {
+    +version_id: int
+    +created_at: datetime
+    +action: str
+    +restored_from: Optional[int] = None
+  }
+  class ProjectDiff <<dataclass>> {
+    +added_nodes: list[str]
+    +removed_nodes: list[str]
+    +changed_fields: dict[str, list[str]]
+    +added_edges: list[tuple[str, str]]
+    +removed_edges: list[tuple[str, str]]
+  }
+}
+
+package "Exceptions" {
+  class InvalidInputError <<exception>>
+  class UnknownEntityError <<exception>>
+  class CycleDetectedError <<exception>>
+  class InvalidStateTransitionError <<exception>>
+  class MissingResultsError <<exception>>
+  class NodeLockedError <<exception>>
+  class ConfirmationRequiredError <<exception>>
+  class PersistenceError <<exception>> {
+    +requires_isolation: bool = False
+  }
+}
+
+NotebookService "1" o-- "*" ExperimentGraph : graphs
+NotebookService "1" --> "1" GraphSearchEngine
+NotebookService "1" --> "1" NodeComparator
+NotebookService --> "1" NotebookRepository
+ExperimentGraph "1" *-- "*" ExperimentNode : nodes
+ExperimentNode "parent_ids *" --> "child_ids *" ExperimentNode : acyclic
+ExperimentNode --> NodeStatus
+GraphSearchEngine ..> SearchQuery
+GraphSearchEngine ..> ExperimentNode
+NodeComparator ..> ExperimentNode
+NodeComparator ..> ComparisonTable : <<creates>>
+NodeComparator ..> ParameterChange : <<creates>>
+NodeComparator ..> ProjectDiff : <<creates>>
+ExperimentGraph ..> DuplicateWarning : <<creates>>
+ExperimentGraph ..> DeleteImpact : <<creates>>
+ExperimentGraph ..> EdgeView : <<creates>>
+ExperimentNode ..> Patch
+NotebookService ..> Receipt : <<creates>>
+NotebookService ..> GraphSummary : <<creates>>
+NotebookService ..> NodeDetails : <<creates>>
+NotebookRepository ..> LoadReport
+NotebookRepository ..> Revision
+
+ExperimentNode ..> InvalidInputError : <<throws>>
+ExperimentNode ..> InvalidStateTransitionError : <<throws>>
+ExperimentNode ..> MissingResultsError : <<throws>>
+ExperimentNode ..> NodeLockedError : <<throws>>
+ExperimentNode ..> ConfirmationRequiredError : <<throws>>
+ExperimentGraph ..> InvalidInputError : <<throws>>
+ExperimentGraph ..> UnknownEntityError : <<throws>>
+ExperimentGraph ..> CycleDetectedError : <<throws>>
+SearchQuery ..> InvalidInputError : <<throws>>
+NodeComparator ..> InvalidInputError : <<throws>>
+NotebookService ..> UnknownEntityError : <<throws>>
+NotebookService ..> ConfirmationRequiredError : <<throws>>
+NotebookService ..> PersistenceError : <<throws>>
+NotebookRepository ..> PersistenceError : <<throws>>
+
+ComparisonTable "1" *-- "0..*" ComparisonRow : rows
+GraphSummary *-- NodeCard
+GraphSummary *-- EdgeView
+NodeDetails --> ComparisonTable
+LoadReport *-- LoadDiagnostic
+Receipt *-- DuplicateWarning
+NodeCard --> ParameterChange
+EdgeView --> EdgeKind
+ParameterChange --> ChangeKind
+DuplicateWarning --> WarningReason
+NotebookService ..> StatusAction
+' Layout hints only
+Receipt -[hidden]down- NodeDetails
+NodeDetails -[hidden]down- NodeCard
+LoadReport -[hidden]down- Revision
+Revision -[hidden]down- ProjectDiff
+GraphSummary -[hidden]down- DeleteImpact
+DeleteImpact -[hidden]down- Patch
+Patch -[hidden]down- ComparisonTable
+InvalidInputError -[hidden]down- NodeLockedError
+NodeLockedError -[hidden]down- MissingResultsError
+UnknownEntityError -[hidden]down- ConfirmationRequiredError
+CycleDetectedError -[hidden]down- PersistenceError
+NodeStatus -[hidden]down- StatusAction
+StatusAction -[hidden]down- EdgeKind
+WarningReason -[hidden]down- ChangeKind
+
+note right of ExperimentNode
+  Attributes are public for reading only;
+  change them only through methods.
+  Constructor: status PLANNED, empty results and drafts,
+  parent_ids = [copied_from_id] if given, created_at = updated_at = now.
+  Only branch_child passes copied_from_id (solid edge, BR-13);
+  add_parent always records a dashed parent.
+  remove_parent(copied_from_id) also clears copied_from_id (BR-09).
+  D1: can_edit_parameters() == (not is_read_only() and executed_at is None).
+end note
+
+note right of ExperimentGraph
+  next_seq is used as "E%03d" and only increases (BR-01).
+  add_link: parent.add_child + child.add_parent after the cycle check.
+  delete_node: child.remove_parent(id) for each child,
+  parent.remove_child(id) for each parent.
+  insert_node is for loading only; rebuild_links() then
+  validates parents and cycles and fills child_ids.
+  all_nodes() returns nodes in ascending numeric ID order.
+end note
+
+note bottom of NotebookRepository
+  Core save returns None. Only the current files are saved.
+  Deferred D6: versions, load_version, preview_version,
+  restore_version, diff_projects, Revision and ProjectDiff.
+  Real adapter: MarkdownNotebookRepository(root: Path)
+    (src/infrastructure/)
+    data/projects/<project_id>/_project.md
+    data/projects/<project_id>/nodes/<node_id>.md
+    uses ExperimentNode.to_record() / from_record()
+    and UniqueKeySafeLoader (rejects duplicate YAML keys).
+  Test double: InMemoryNotebookRepository (tests/)
+end note
+
+note left of NotebookService
+  Every mutating command:
+    candidate = graphs[project_id].copy()
+    apply domain methods to candidate
+    commit(): repository.save(candidate, action, now, restored_from),
+    then graphs[project_id] = candidate.
+  On failure discard the candidate. Isolate the project if rollback fails.
+  Return deep copies to callers. Never publish live references.
+  Isolated projects (load diagnostics) cannot be opened or
+  changed: open_project raises PersistenceError.
+  change_status maps StatusAction to start / complete /
+  abandon / reopen; only COMPLETE accepts metrics and units.
+end note
+note bottom of ComparisonRow
+  Cells and units follow all columns, baseline first.
+  Other arrays contain one entry per target.
+  Same key and explicit unit required for a delta (BR-19).
+  Reason is null for computed values or parameter rows.
+end note
+@enduml

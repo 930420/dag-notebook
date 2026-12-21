@@ -1,0 +1,66 @@
+@startuml
+skinparam defaultFontName DejaVu Sans
+skinparam ArrowColor #395B71
+skinparam classBackgroundColor #F3F9FC
+skinparam classBorderColor #386580
+skinparam classHeaderBackgroundColor #D7EDEB
+skinparam noteBackgroundColor #FFF7E6
+skinparam noteBorderColor #BB9552
+skinparam packageBorderColor #7992A5
+skinparam stateBackgroundColor #EDF9F6
+skinparam stateBorderColor #24796D
+title ExperimentNode Lifecycle State Machine (design draft 1.8)
+skinparam shadowing false
+
+[*] --> PLANNED : ExperimentNode(...) via\ncreate_node() or branch_child()\n/ empty results, drafts and unit maps
+
+PLANNED --> IN_PROGRESS : start(now)\n/ updated_at = now
+PLANNED --> COMPLETED : complete(metrics, now, units)\n[G1 has finite numeric metric]\n/ store metrics and units\n  clear both draft maps\n  executed_at = now if None
+PLANNED --> ABANDONED : abandon(now)
+
+IN_PROGRESS --> COMPLETED : complete(metrics, now, units)\n[G1 has finite numeric metric]\n/ store metrics and units\n  clear both draft maps\n  executed_at = now if None
+IN_PROGRESS --> ABANDONED : abandon(now)\n/ keep drafts and notes
+
+COMPLETED --> PLANNED : reopen(now)\n/ move values and units to drafts\n  clear both official maps\n  keep executed_at
+ABANDONED --> PLANNED : reopen(now)\n/ keep drafts
+
+state PLANNED : update_content(patch, now)\n  [G2 not is_read_only()]\n  title/parameters only if can_edit_parameters()\n  [G4 confirm only if changing parameters clears a draft]
+state IN_PROGRESS : update_content(patch, now)\n  same guards as PLANNED
+state COMPLETED : read-only (G2)\n  official results only here
+state ABANDONED : read-only (G2)
+
+note right of COMPLETED
+  G1 (BR-07, D3): complete() requires at least one finite
+     int/float in metrics; F1 = 0 passes, "0" or text alone fails
+     -> MissingResultsError. Invalid types -> InvalidInputError first.
+     Units are optional. Validate supplied mappings first (BR-20).
+  G2 (BR-08): update_content() while COMPLETED or ABANDONED
+     -> NodeLockedError.
+  D1: can_edit_parameters() == (not is_read_only() and executed_at is None).
+     After first completion title and parameters stay locked
+     in every state; results and notes can be corrected.
+end note
+
+note left of PLANNED
+  G3 (BR-03, graph level, any state):
+    ExperimentGraph.add_link(p, c, label)
+    [p != c and not would_create_cycle(p, c)]
+    else CycleDetectedError; then p.add_child(c), c.add_parent(p, label).
+  G4 (section 4 edit guard): a parameter change that would clear
+    a draft and its units needs patch.confirm_clear_draft
+    else ConfirmationRequiredError.
+  branch_child() and links are allowed in every state.
+end note
+
+note bottom of ABANDONED
+  Any other action raises InvalidStateTransitionError
+  and leaves the node unchanged:
+  - start() while IN_PROGRESS, COMPLETED or ABANDONED
+  - complete() while COMPLETED or ABANDONED
+  - abandon() while COMPLETED or ABANDONED
+  - reopen() while PLANNED or IN_PROGRESS
+  Every accepted content or status change sets updated_at = now (BR-06).
+  NotebookService.change_status(action) maps StatusAction
+  START / COMPLETE / ABANDON / REOPEN to these methods.
+end note
+@enduml

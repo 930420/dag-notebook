@@ -1,0 +1,304 @@
+@startuml
+skinparam shadowing false
+skinparam sequenceArrowColor #315674
+skinparam participantBackgroundColor #E4F5F2
+skinparam participantBorderColor #157971
+title Sequence Diagram: UC-02 Branch Experiment (BR-04, BR-05, BR-12, BR-13)
+
+actor Researcher
+participant ":NotebookService" as Service
+participant "w:ExperimentGraph\n(candidate copy)" as Graph
+participant "s:ExperimentNode\n(source)" as Src
+participant "c:ExperimentNode" as Child
+participant "q:ExperimentNode\n(each other parent)" as Other
+participant "repo:NotebookRepository" as Repo
+
+Researcher -> Service : branch_node(project_id, source_id, parent_ids,\nlabels, title, overrides, notes, now)
+activate Service
+Service -> Service : w = graphs[project_id].copy()\n(UnknownEntityError / PersistenceError if missing or isolated)
+Service -> Graph : branch_child(source_id, parent_ids, labels,\ntitle, overrides, notes, now)
+activate Graph
+alt source_id not in parent_ids
+  Graph --> Service : raise InvalidInputError
+  Service --> Researcher : error (nothing changed)
+else a parent does not exist
+  Graph --> Service : raise UnknownEntityError
+  Service --> Researcher : error (nothing changed)
+else valid
+  Graph -> Src : branch_child("E%03d" % next_seq, title,\noverrides, notes, now)
+  activate Src
+  create Child
+  Src -> Child : ExperimentNode(child_id, title,\nparameters + overrides, notes, now,\ncopied_from_id = s.node_id)
+  note right of Child
+    constructor validates title and entries
+    (InvalidInputError); parent_ids = [source]
+  end note
+  Src --> Graph : c
+  deactivate Src
+  Graph -> Src : add_child(c.node_id)
+  loop each other parent q in numeric ID order
+    Graph -> Other : add_child(c.node_id)
+    Graph -> Child : add_parent(q.node_id, labels.get(q.node_id, ""))
+  end
+  Graph -> Graph : nodes[c.node_id] = c\nnext_seq += 1
+  Graph --> Service : c
+  deactivate Graph
+  Service -> Graph : find_duplicates(c.node_id)
+  Graph --> Service : warnings
+  Service -> Service : commit(project_id, w, "branch", now)
+  activate Service
+  Service -> Repo : save(w, "branch", now)
+  alt write fails
+    Repo --> Service : raise PersistenceError (rolled back)
+    Service --> Researcher : error (old graph stays published)
+  else saved
+    Repo --> Service : None (working copy saved)
+    Service -> Service : graphs[project_id] = w
+    deactivate Service
+    Service --> Researcher : Receipt(c.node_id, warnings)
+  end
+end
+deactivate Service
+@enduml
+
+@startuml
+skinparam shadowing false
+skinparam sequenceArrowColor #315674
+skinparam participantBackgroundColor #E4F5F2
+skinparam participantBorderColor #157971
+title Sequence Diagram: UC-03 Complete Experiment (G1, D1, D3)
+
+actor Researcher
+participant ":NotebookService" as Service
+participant "w:ExperimentGraph\n(candidate copy)" as Graph
+participant "n:ExperimentNode" as Node
+participant "repo:NotebookRepository" as Repo
+
+Researcher -> Service : change_status(project_id, node_id,\nStatusAction.COMPLETE, metrics, now, units)
+activate Service
+Service -> Service : w = graphs[project_id].copy()
+Service -> Graph : get_node(node_id)
+Graph --> Service : n (UnknownEntityError if missing)
+Service -> Node : complete(metrics, now, units)
+activate Node
+alt status not in {PLANNED, IN_PROGRESS}
+  Node --> Service : raise InvalidStateTransitionError
+  Service --> Researcher : error (nothing saved)
+else an entry has an invalid type or unit mapping
+  Node --> Service : raise InvalidInputError
+  Service --> Researcher : error (nothing saved)
+else no finite numeric metric
+  Node --> Service : raise MissingResultsError
+  Service --> Researcher : error (nothing saved)
+else guards pass
+  Node -> Node : copy metrics and units to official maps\nclear both draft maps\nexecuted_at = now if None\nstatus = COMPLETED, updated_at = now
+  Node --> Service
+  deactivate Node
+  Service -> Service : commit(project_id, w, "complete", now)
+  Service -> Repo : save(w, "complete", now)
+  break write failed
+    Repo --> Service : PersistenceError
+    Service --> Researcher : Discard candidate. Block project if rollback failed.
+  end
+  Repo --> Service : None
+  Service -> Service : graphs[project_id] = w
+  Service --> Researcher : detached copy of n
+end
+deactivate Service
+@enduml
+
+@startuml
+skinparam shadowing false
+skinparam sequenceArrowColor #315674
+skinparam participantBackgroundColor #E4F5F2
+skinparam participantBorderColor #157971
+title Sequence Diagram: UC-04 Add Link (G3, BR-03, BR-13, BR-18)
+
+actor Researcher
+participant ":NotebookService" as Service
+participant "w:ExperimentGraph\n(candidate copy)" as Graph
+participant "p:ExperimentNode" as Parent
+participant "c:ExperimentNode" as Child
+participant "repo:NotebookRepository" as Repo
+
+Researcher -> Service : add_link(project_id, parent_id, child_id, label, now)
+activate Service
+Service -> Service : w = graphs[project_id].copy()
+Service -> Graph : add_link(parent_id, child_id, label)
+activate Graph
+Graph -> Graph : get_node(parent_id), get_node(child_id)\n(UnknownEntityError)
+alt parent_id in c.parent_ids
+  Graph --> Service : raise InvalidInputError (repeated edge)
+  Service --> Researcher : error (nothing saved)
+else would_create_cycle(parent_id, child_id)
+  note right of Graph
+    true if parent_id == child_id or a
+    DFS from child_id along child_ids
+    reaches parent_id
+  end note
+  Graph --> Service : raise CycleDetectedError
+  Service --> Researcher : error (nothing saved)
+else acyclic
+  Graph -> Parent : add_child(child_id)
+  Graph -> Child : add_parent(parent_id, label)
+  note right of Child
+    always a dashed parent:
+    copied_from_id is not changed
+  end note
+  Graph --> Service
+  deactivate Graph
+  Service -> Service : commit(project_id, w, "link", now)
+  Service -> Repo : save(w, "link", now)
+  break write failed
+    Repo --> Service : PersistenceError
+    Service --> Researcher : Discard candidate. Block project if rollback failed.
+  end
+  Repo --> Service : None
+  Service -> Service : graphs[project_id] = w
+  Service --> Researcher : ok
+end
+deactivate Service
+@enduml
+
+@startuml
+skinparam shadowing false
+skinparam sequenceArrowColor #315674
+skinparam participantBackgroundColor #E4F5F2
+skinparam participantBorderColor #157971
+title Sequence Diagram: UC-04 Delete Node (D4, BR-09)
+
+actor Researcher
+participant ":NotebookService" as Service
+participant "g:ExperimentGraph" as Live
+participant "w:ExperimentGraph\n(candidate copy)" as Graph
+participant "k:ExperimentNode\n(each direct child)" as Kid
+participant "q:ExperimentNode\n(each parent)" as Par
+participant "repo:NotebookRepository" as Repo
+
+Researcher -> Service : preview_delete(project_id, node_id)
+activate Service
+Service -> Live : preview_delete(node_id)
+Live --> Service : DeleteImpact(target_id, children,\npromoted, new_roots)
+Service --> Researcher : DeleteImpact (no undo after confirmation)
+deactivate Service
+
+Researcher -> Service : delete_node(project_id, node_id, confirmed, now)
+activate Service
+alt not confirmed
+  Service --> Researcher : raise ConfirmationRequiredError
+else confirmed
+  Service -> Service : w = graphs[project_id].copy()
+  Service -> Graph : delete_node(node_id)
+  activate Graph
+  loop each child k of the target
+    Graph -> Kid : remove_parent(node_id)
+    note right of Kid
+      removes the label; if node_id was
+      copied_from_id it becomes None and k is
+      a main experiment. Settings, results, units,
+      locks, notes and other links remain.
+    end note
+  end
+  loop each parent q of the target
+    Graph -> Par : remove_child(node_id)
+  end
+  Graph -> Graph : del nodes[node_id]
+  Graph --> Service
+  deactivate Graph
+  Service -> Service : commit(project_id, w, "delete", now)
+  Service -> Repo : save(w, "delete", now)\n(target file and every direct child file)
+  break write failed
+    Repo --> Service : PersistenceError
+    Service --> Researcher : Discard candidate. Block project if rollback failed.
+  end
+  Repo --> Service : None
+  Service -> Service : graphs[project_id] = w
+  Service --> Researcher : ok
+end
+deactivate Service
+@enduml
+
+@startuml
+skinparam shadowing false
+skinparam sequenceArrowColor #315674
+skinparam participantBackgroundColor #E4F5F2
+skinparam participantBorderColor #157971
+title Sequence Diagram: UC-01 Restore Version (Deferred, D6, BR-14)
+
+actor Researcher
+participant ":NotebookService" as Service
+participant "x:NodeComparator" as Cmp
+participant "old:ExperimentGraph" as Old
+participant "repo:NotebookRepository" as Repo
+
+Researcher -> Service : preview_version(project_id, version_id)
+activate Service
+Service -> Repo : load_version(project_id, version_id)
+Repo --> Service : validated same-project copy\n(PersistenceError if missing, foreign or damaged)
+Service -> Old : rebuild_links()
+Old --> Service : problems (non-empty -> PersistenceError)
+Service -> Cmp : diff_projects(graphs[project_id], old)
+Cmp --> Service : ProjectDiff
+Service --> Researcher : ProjectDiff (nothing changed)
+deactivate Service
+
+Researcher -> Service : restore_version(project_id, version_id, confirmed, now)
+activate Service
+alt not confirmed
+  Service --> Researcher : raise ConfirmationRequiredError
+else confirmed
+  Service -> Repo : load_version(project_id, version_id)
+  Repo --> Service : revalidated same-project copy
+  Service -> Old : rebuild_links()
+  Old --> Service : problems
+  break missing, foreign, invalid or cyclic
+    Service --> Researcher : PersistenceError (nothing published)
+  end
+  note right of Service
+    keep the highest next_seq ever used
+    (section 5); never recopy parameters
+  end note
+  Service -> Service : commit(project_id, old, "restore", now,\nrestored_from=version_id)
+  Service -> Repo : save(old, "restore", now, restored_from=version_id)\n(creates a new latest version)
+  break write failed
+    Repo --> Service : PersistenceError
+    Service --> Researcher : no restore published
+  end
+  Repo --> Service : new Revision
+  Service -> Service : graphs[project_id] = old
+  Service --> Researcher : ok
+end
+deactivate Service
+@enduml
+
+@startuml
+skinparam shadowing false
+skinparam sequenceArrowColor #315674
+skinparam participantBackgroundColor #E4F5F2
+skinparam participantBorderColor #157971
+title UC-06   Compare official results by unit (BR-11, BR-19, BR-20)
+actor Researcher
+participant ":NotebookService" as Service
+participant ":ExperimentGraph" as Graph
+participant ":NodeComparator" as Cmp
+Researcher -> Service : compare(project_id, base_id, target_ids)
+Service -> Graph : get_node(id) for baseline and each target
+Graph --> Service : selected nodes in requested order
+Service -> Cmp : compare(base, targets)
+break invalid selection
+  Cmp --> Service : InvalidInputError
+  Service --> Researcher : correct selection
+end
+loop each official metric key and each target
+  alt unfinished, missing or text
+    Cmp -> Cmp : retain official cells, record reason
+  else missing or unequal units
+    Cmp -> Cmp : retain raw values and units, record reason
+  else identical explicit units
+    Cmp -> Cmp : compute target minus baseline
+  end
+end
+Cmp --> Service : ComparisonTable
+Service --> Researcher : detached table in inspector
+note over Service,Cmp : Read only. Changing baseline repeats this request.
+@enduml
